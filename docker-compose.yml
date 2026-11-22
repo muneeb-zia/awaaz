@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: awaaz
+      POSTGRES_PASSWORD: awaaz
+      POSTGRES_DB: awaaz
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+  # Full stack: docker compose --profile app up -d --build
+  app:
+    profiles: ["app"]
+    build: .
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://awaaz:awaaz@postgres:5432/awaaz
+      REDIS_URL: redis://redis:6379
+    ports: ["3000:3000"]
+    depends_on: [postgres, redis]
+    restart: unless-stopped
+volumes:
+  pgdata: {}
