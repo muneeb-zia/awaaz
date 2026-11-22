@@ -1,6 +1,8 @@
 import type { AudioClip, SpeechToText, TextToSpeech, Transcription } from "./types.js";
 
-const OPENAI_BASE = "https://api.openai.com/v1";
+export const OPENAI_BASE = "https://api.openai.com/v1";
+/** Groq serves Whisper behind an OpenAI-compatible API (free tier available). */
+export const GROQ_BASE = "https://api.groq.com/openai/v1";
 
 /** Helps the recogniser with vocabulary common in Pakistani shop talk. */
 const STT_PROMPT =
@@ -33,10 +35,12 @@ async function failIfNotOk(res: Response, what: string): Promise<void> {
   }
 }
 
+/** Whisper-style transcription over the OpenAI audio API shape (OpenAI or Groq). */
 export class OpenAISpeechToText implements SpeechToText {
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
+    private readonly baseUrl: string = OPENAI_BASE,
   ) {}
 
   async transcribe(clip: AudioClip): Promise<Transcription> {
@@ -48,7 +52,7 @@ export class OpenAISpeechToText implements SpeechToText {
     // No `language` parameter: speakers switch languages, so let the model detect it.
     form.append("response_format", "json");
 
-    const res = await fetch(`${OPENAI_BASE}/audio/transcriptions`, {
+    const res = await fetch(`${this.baseUrl}/audio/transcriptions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${this.apiKey}` },
       body: form,

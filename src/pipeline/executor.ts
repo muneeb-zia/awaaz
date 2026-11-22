@@ -19,6 +19,8 @@ export interface ExecContext {
   messageId: string;
   now: Date;
   undoWindowSeconds: number;
+  /** Paid WhatsApp templates allowed (needed to message customers). */
+  templatesEnabled: boolean;
 }
 
 export type TemplateKey = "taskAssigned" | "taskUpdate" | "taskReminder" | "dailySummary" | "paymentReminder";
@@ -170,6 +172,9 @@ async function runOne(ctx: ExecContext, a: Action, notifications: Notification[]
     }
 
     case "remind_payment": {
+      if (!ctx.templatesEnabled) {
+        throw new ActionError("Customer reminders are switched off because they need paid WhatsApp templates. Call or message the customer yourself");
+      }
       if (!a.party_name) throw new ActionError("Who should be reminded?");
       const party = await findParty(db, business.id, a.party_name);
       if (!party) throw new ActionError(`No account found for ${a.party_name}`);

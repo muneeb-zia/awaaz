@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { members, messages, outboundMessages, type Business, type Member, type Message } from "../db/schema.js";
+import { members, messages, outboundMessages, pendingNotifications, type Business, type Member, type Message } from "../db/schema.js";
 import { listParties } from "../domain/ledger.js";
 import { openTasks } from "../domain/tasks.js";
 import { createBusiness, listMembers, resolveSender, touchInbound } from "../domain/tenants.js";
@@ -22,6 +22,11 @@ export interface PipelineSettings {
   /** Per-sender flood protection (protects cost and the business's WhatsApp quality rating). */
   rateLimit: { messages: number; windowSeconds: number };
   maxAudioBytes: number;
+  /**
+   * Paid WhatsApp templates allowed? When false, notifications for members outside the 24-hour
+   * window are held and delivered when they next write, and customer reminders are off.
+   */
+  templatesEnabled: boolean;
 }
 
 export interface Logger {
@@ -34,7 +39,8 @@ export interface PipelineDeps {
   db: Db;
   messenger: Messenger;
   stt: SpeechToText;
-  tts: TextToSpeech;
+  /** null = text-only replies (no text-to-speech provider configured). */
+  tts: TextToSpeech | null;
   extractor: IntentExtractor;
   composer: ReplyComposer;
   /** Used when `composer` fails, so the user always gets an answer. */
@@ -120,7 +126,15 @@ export async function handleMessage(deps: PipelineDeps, messageId: string, isFin
         const executed = understanding.clarification_question
           ? { results: [], notifications: [] }
           : await executeActions(
-              { db: tx as unknown as Db, business: biz, member: speaker, messageId: msg.id, now, undoWindowSeconds: deps.settings.undoWindowSeconds },
+              {
+                db: tx as unknown as Db,
+                business: biz,
+                member: speaker,
+                messageId: msg.id,
+                now,
+                undoWindowSeconds: deps.settings.undoWindowSeconds,
+                templatesEnabled: deps.settings.templatesEnabled,
+              },
               understanding.actions,
             );
         await tx
@@ -146,6 +160,8 @@ export async function handleMessage(deps: PipelineDeps, messageId: string, isFin
 
     await sendReply(deps, biz, from, msg.fromPhone, reply, language, msg.id);
     if (biz) await sendNotifications(deps, biz, from, notifications, now);
+    // They just wrote, so they are inside the free 24-hour window: deliver anything held for them.
+    if (biz && speaker) await deliverHeld(deps, biz, from, speaker);
 
     await db.update(messages).set({ status: "processed", replyText: reply, processedAt: deps.now(), error: null }).where(eq(messages.id, msg.id));
     log.info({ messageId: msg.id, actions: results.map((r) => `${r.action}:${r.ok ? "ok" : "fail"}`) }, "message processed");
@@ -255,8 +271,8 @@ async function composeSafely(deps: PipelineDeps, input: Parameters<ReplyComposer
 
 async function sendReply(deps: PipelineDeps, business: Business | null, from: string, to: string, text: string, language: string, inReplyTo: string | null) {
   const { messenger, db } = deps;
-  const voice = business?.voiceReplies ?? true;
-  if (voice) {
+  const voice = (business?.voiceReplies ?? true) && deps.tts !== null;
+  if (voice && deps.tts) {
     try {
       const clip = await deps.tts.synthesize(text, language);
       const id = await messenger.sendVoice(from, to, clip);
@@ -286,6 +302,7 @@ async function sendNotifications(deps: PipelineDeps, business: Business, from: s
 /** Sends one notification. Returns false if the target member no longer exists or is inactive. */
 export async function deliverNotification(deps: PipelineDeps, business: Business, from: string, n: Notification, now: Date): Promise<boolean> {
   if (n.phone) {
+    if (!deps.settings.templatesEnabled) return false; // customers can only be reached with a paid template
     await sendTemplate(deps, business, from, n.phone, n);
     return true;
   }
@@ -294,7 +311,8 @@ export async function deliverNotification(deps: PipelineDeps, business: Business
   if (!target || !target.active) return false;
   const inWindow = target.lastInboundAt && now.getTime() - target.lastInboundAt.getTime() < WINDOW_MS;
   if (!inWindow) {
-    await sendTemplate(deps, business, from, target.phone, n);
+    if (deps.settings.templatesEnabled) await sendTemplate(deps, business, from, target.phone, n);
+    else await deps.db.insert(pendingNotifications).values({ businessId: business.id, memberId: target.id, result: n.result, createdAt: now });
     return true;
   }
   const language = (target.language ?? business.language) as Language;
@@ -307,6 +325,31 @@ export async function deliverNotification(deps: PipelineDeps, business: Business
   });
   await sendReply(deps, business, from, target.phone, text, language, null);
   return true;
+}
+
+/** Sends a member every notification that was held while they were outside the 24-hour window. */
+async function deliverHeld(deps: PipelineDeps, business: Business, from: string, member: Member) {
+  const held = await deps.db
+    .select()
+    .from(pendingNotifications)
+    .where(and(eq(pendingNotifications.memberId, member.id), isNull(pendingNotifications.deliveredAt)))
+    .orderBy(pendingNotifications.createdAt);
+  for (const h of held) {
+    try {
+      const language = (member.language ?? business.language) as Language;
+      const text = await composeSafely(deps, {
+        language,
+        transcript: "",
+        results: [h.result as ActionResult],
+        clarificationQuestion: null,
+        audience: `${member.role} ${member.name} of ${business.name} (an update that arrived while they were away, not a reply)`,
+      });
+      await sendReply(deps, business, from, member.phone, text, language, null);
+      await deps.db.update(pendingNotifications).set({ deliveredAt: deps.now() }).where(eq(pendingNotifications.id, h.id));
+    } catch (err) {
+      deps.log.warn({ pendingId: h.id, error: err instanceof Error ? err.message : String(err) }, "held notification failed");
+    }
+  }
 }
 
 async function sendTemplate(deps: PipelineDeps, business: Business, from: string, to: string, n: Notification) {

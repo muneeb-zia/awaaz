@@ -28,13 +28,29 @@ const EnvSchema = z.object({
   /** Largest voice note accepted, in bytes (Opus at WhatsApp quality ≈ 2–3 MB per 3 minutes). */
   MAX_AUDIO_BYTES: z.coerce.number().default(3_000_000),
   WHATSAPP_TEMPLATE_LANG: z.string().default("ur"),
+  // Speech-to-text: "groq" (free tier) or "openai" (paid). "auto" picks whichever key is set, Groq first.
+  STT_PROVIDER: z.enum(["auto", "groq", "openai"]).default("auto"),
+  GROQ_API_KEY: optionalString,
+  GROQ_STT_MODEL: z.string().default("whisper-large-v3"),
   OPENAI_API_KEY: optionalString,
   STT_MODEL: z.string().default("gpt-4o-transcribe"),
+  // Voice replies: "none" sends text only (free); "openai" speaks replies (paid).
+  TTS_PROVIDER: z.enum(["auto", "none", "openai"]).default("auto"),
   TTS_MODEL: z.string().default("gpt-4o-mini-tts"),
   TTS_VOICE: z.string().default("alloy"),
+  // Understanding: "gemini" (free tier) or "claude" (paid). "auto" picks whichever key is set, Gemini first.
+  NLU_PROVIDER: z.enum(["auto", "gemini", "claude"]).default("auto"),
+  GEMINI_API_KEY: optionalString,
+  /** Copy the exact model name from Google AI Studio if this alias stops working. */
+  GEMINI_MODEL: z.string().default("gemini-flash-latest"),
   ANTHROPIC_API_KEY: optionalString,
   NLU_MODEL: z.string().default("claude-opus-5-5"),
   NLU_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
+  /**
+   * WhatsApp templates (needed to message people outside the 24-hour window, and customers) cost money.
+   * When false, staff notifications wait until that person next messages, and customer reminders are off.
+   */
+  WHATSAPP_TEMPLATES_ENABLED: bool(false),
   ALLOW_SELF_SIGNUP: bool(true),
   UNDO_WINDOW_SECONDS: z.coerce.number().default(900),
   /** Daily summaries and task reminders (runs every minute; safe with several instances). */

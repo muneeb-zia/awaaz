@@ -192,6 +192,23 @@ export const stockMovements = pgTable(
   (t) => [index("stock_movements_product_idx").on(t.productId, t.createdAt)],
 );
 
+/**
+ * Notifications held back because sending them would need a paid WhatsApp template
+ * (the member is outside the 24-hour window). Delivered free the next time that member writes.
+ */
+export const pendingNotifications = pgTable(
+  "pending_notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    businessId: uuid("business_id").notNull().references(() => businesses.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id").notNull().references(() => members.id, { onDelete: "cascade" }),
+    result: jsonb("result").notNull(),
+    createdAt: createdAt(),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (t) => [index("pending_notifications_member_idx").on(t.memberId, t.deliveredAt)],
+);
+
 /** Makes scheduled jobs run once per key even with several app instances (unique kind + key). */
 export const scheduledRuns = pgTable(
   "scheduled_runs",

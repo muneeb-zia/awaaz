@@ -77,6 +77,7 @@ export async function createHarness(overrides: Partial<PipelineDeps> = {}): Prom
       templateLanguage: "ur",
       rateLimit: { messages: 30, windowSeconds: 600 },
       maxAudioBytes: 3_000_000,
+      templatesEnabled: true,
     },
     now: () => clock.now,
     log: silentLog,

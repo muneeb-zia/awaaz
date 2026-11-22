@@ -1,14 +1,14 @@
 /**
- * Measures how well Claude understands multilingual voice-note transcripts.
- * Calls the real API (costs money): about 2 × 26 requests per run.
+ * Measures how well the configured language model (Gemini or Claude, see NLU_PROVIDER)
+ * understands multilingual voice-note transcripts. One request per case; on Gemini's free
+ * tier, mind the per-minute limit (the script waits EVAL_DELAY_MS between cases).
  *
  *   npm run eval:nlu              all cases
  *   npm run eval:nlu -- ps- sd-   only cases whose id starts with these prefixes
  */
 import { readFile } from "node:fs/promises";
-import Anthropic from "@anthropic-ai/sdk";
 import { loadConfig } from "../src/config.js";
-import { ClaudeIntentExtractor } from "../src/nlu/claude.js";
+import { buildLanguageModel } from "../src/container.js";
 import { nameKey } from "../src/domain/names.js";
 import type { Action, Understanding } from "../src/nlu/schema.js";
 import { describeNowPkt } from "../src/util/time.js";
@@ -25,9 +25,11 @@ const prefixes = process.argv.slice(2);
 const cases = (JSON.parse(await readFile("eval/cases.json", "utf8")) as Case[]).filter(
   (c) => !prefixes.length || prefixes.some((p) => c.id.startsWith(p)),
 );
-const client = new Anthropic(config.ANTHROPIC_API_KEY ? { apiKey: config.ANTHROPIC_API_KEY } : {});
-const extractor = new ClaudeIntentExtractor(client, config.NLU_MODEL, config.NLU_EFFORT);
+const log = { info() {}, warn: (_: object, m?: string) => console.warn(m), error: (_: object, m?: string) => console.error(m) };
+const { extractor, name } = buildLanguageModel(config, log);
+const delayMs = Number(process.env.EVAL_DELAY_MS ?? (name.startsWith("gemini") ? 6000 : 0));
 const now = describeNowPkt(new Date());
+console.log(`Evaluating ${cases.length} cases with ${name}\n`);
 
 function context(business: string): string {
   return [
@@ -87,6 +89,7 @@ for (const c of cases) {
   }
   byLang.set(lang, stat);
   console.log(`${problems.length ? "FAIL" : "pass"}  ${c.id.padEnd(24)} ${((Date.now() - started) / 1000).toFixed(1)}s  ${problems.join("; ")}`);
+  if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
 }
 
 console.log(`\n${passed}/${cases.length} passed (${Math.round((passed / cases.length) * 100)}%)`);

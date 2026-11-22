@@ -33,7 +33,27 @@ Several things in one voice note work too. If something essential is missing, Aw
 
 ## Stack
 
-Node.js 20+ · TypeScript · Fastify · PostgreSQL (Drizzle ORM) · Redis + BullMQ · WhatsApp Cloud API · OpenAI speech-to-text and text-to-speech · Claude (`claude-opus-5-5`) for language understanding · Vitest
+Node.js 20+ · TypeScript · Fastify · PostgreSQL (Drizzle ORM) · Redis + BullMQ (optional) · WhatsApp Cloud API · Vitest
+
+Every external service is swappable through `.env`:
+
+| Part | Zero-cost (default) | Paid option |
+|---|---|---|
+| Speech → text | Groq, Whisper large-v3 (free tier) | OpenAI `gpt-4o-transcribe` |
+| Understanding + replies | Google Gemini (free tier, AI Studio key) | Claude `claude-opus-5-5` |
+| Voice replies | Text replies | OpenAI text-to-speech |
+| Messages to people who haven't written in 24 h | Held, delivered when they next write | Approved WhatsApp templates |
+| Database / queue | Embedded PostgreSQL, in-process queue | PostgreSQL + Redis |
+
+Free tiers have rate limits (Groq ≈ 20 requests/min, 2,000/day; Gemini's are shown in AI Studio) — plenty for a pilot. Google's free-tier terms allow it to use prompts to improve its products, so tell pilot businesses, or switch to a paid provider for real customer data.
+
+## Zero-cost setup
+
+1. **Groq key**: sign up at [console.groq.com](https://console.groq.com/) → *API Keys*.
+2. **Gemini key**: [aistudio.google.com](https://aistudio.google.com/) → *Get API key*.
+3. **WhatsApp test number**: [developers.facebook.com](https://developers.facebook.com/) → create an app → add *WhatsApp* → copy the temporary access token and *Phone number ID*, and add up to 5 recipient phones.
+4. Copy `.env.example` to `.env` and fill `GROQ_API_KEY`, `GEMINI_API_KEY`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`.
+5. Run `npm run dev` on your laptop and expose it for free with `cloudflared tunnel --url http://localhost:3000`; put `https://<tunnel>/webhook` and your `WHATSAPP_VERIFY_TOKEN` in the Meta webhook settings.
 
 ## Quick start (no keys needed)
 
@@ -89,7 +109,7 @@ This runs PostgreSQL, Redis and the app (API, worker and scheduler in one proces
 
 ## Testing language understanding
 
-`eval/cases.json` holds transcripts in Urdu (Roman and Urdu script), Punjabi, Pashto, Sindhi, Saraiki and mixed English, from different kinds of business, each with the expected actions. This calls the real Claude API and costs money:
+`eval/cases.json` holds transcripts in Urdu (Roman and Urdu script), Punjabi, Pashto, Sindhi, Saraiki and mixed English, from different kinds of business, each with the expected actions. It runs against whichever provider `.env` selects (free with a Gemini key; it pauses between cases to stay under free-tier limits):
 
 ```powershell
 npm run eval:nlu
